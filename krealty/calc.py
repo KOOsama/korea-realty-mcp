@@ -1,0 +1,370 @@
+"""Korean real-estate / lease calculators with statutory citations.
+
+All money values are integer KRW (원). Every result carries `legal_basis`
+and `notes` so a calling agent can show its work to a human.
+
+Reference date of the rules below: 2026-12-02.
+This is an information tool, not legal or tax advice.
+"""
+from __future__ import annotations
+
+import calendar
+from datetime import date
+
+RULES_AS_OF = "2026-12-02"
+
+# 한국은행 기준금리 (2026-08-27 인상 후 2026-11 기준 유지). 호출 시 덮어쓸 수 있음.
+DEFAULT_BASE_RATE_PCT = 3.00
+DEFAULT_BASE_RATE_AS_OF = "2026-11-15"
+
+DISCLAIMER = (
+    "정보 제공용 계산이며 법률·세무 자문이 아닙니다. "
+    "계약 전 최신 법령과 지자체 조례, 전문가 확인을 권장합니다."
+)
+
+MAN = 10_000
+EOK = 100_000_000
+
+
+class InputError(ValueError):
+    pass
+
+
+def _nonneg(name: str, v: int | float) -> int:
+    if v is None or v < 0:
+        raise InputError(f"{name} must be >= 0")
+    return int(v)
+
+
+# ---------------------------------------------------------------------------
+# 1. 중개보수 상한 (공인중개사법 시행규칙 제20조, 시·도 주택중개보수 조례 별표1)
+# ---------------------------------------------------------------------------
+# (상한 미만 금액, 요율, 한도액 or None)
+_HOUSING_SALE = [
+    (50_000_000, 0.006, 250_000),
+    (200_000_000, 0.005, 800_000),
+    (900_000_000, 0.004, None),
+    (1_200_000_000, 0.005, None),
+    (1_500_000_000, 0.006, None),
+    (None, 0.007, None),
+]
+_HOUSING_LEASE = [
+    (50_000_000, 0.005, 200_000),
+    (100_000_000, 0.004, 300_000),
+    (600_000_000, 0.003, None),
+    (1_200_000_000, 0.004, None),
+    (1_500_000_000, 0.005, None),
+    (None, 0.006, None),
+]
+
+
+def lease_transaction_amount(deposit: int, monthly_rent: int) -> dict:
+    """임대차 거래금액 환산: 보증금 + 월차임×100, 5천만원 미만이면 ×70으로 재계산."""
+    deposit = _nonneg("deposit", deposit)
+    monthly_rent = _nonneg("monthly_rent", monthly_rent)
+    amt = deposit + monthly_rent * 100
+    multiplier = 100
+    if monthly_rent > 0 and amt < 50_000_000:
+        amt = deposit + monthly_rent * 70
+        multiplier = 70
+    return {"amount": amt, "rent_multiplier": multiplier}
+
+
+def brokerage_fee(
+    deal_type: str,
+    property_type: str,
+    price: int = 0,
+    deposit: int = 0,
+    monthly_rent: int = 0,
+    vat_rate: float = 0.10,
+) -> dict:
+    """중개보수 상한 계산 (의뢰인 한쪽 기준).
+
+    deal_type: "sale"(매매·교환) | "lease"(전세·월세 등 임대차)
+    property_type: "housing"(주택·부속토지·분양권)
+                   | "officetel"(전용 85㎡ 이하 + 부엌·욕실 등 설비 갖춘 오피스텔)
+                   | "other"(상가·토지·사무실·그 밖)
+    """
+    if deal_type not in ("sale", "lease"):
+        raise InputError("deal_type must be 'sale' or 'lease'")
+    if property_type not in ("housing", "officetel", "other"):
+        raise InputError("property_type must be 'housing', 'officetel' or 'other'")
+    if not (0 <= vat_rate <= 0.10):
+        raise InputError("vat_rate must be between 0 and 0.10")
+
+    notes: list[str] = []
+    if deal_type == "sale":
+        amount = _nonneg("price", price)
+        conv = None
+    else:
+        conv = lease_transaction_amount(deposit, monthly_rent)
+        amount = conv["amount"]
+        if conv["rent_multiplier"] == 70:
+            notes.append("환산액이 5천만원 미만이라 월차임×70으로 재계산했습니다.")
+
+    cap = None
+    if property_type == "housing":
+        table = _HOUSING_SALE if deal_type == "sale" else _HOUSING_LEASE
+        for upper, rate, limit in table:
+            if upper is None or amount < upper:
+                cap = limit
+                break
+        basis = "공인중개사법 시행규칙 제20조, 시·도 주택 중개보수 조례 별표1(2021.10.19 개편 요율)"
+        negotiable = "상한요율 이내에서 협의"
+    elif property_type == "officetel":
+        rate = 0.005 if deal_type == "sale" else 0.004
+        basis = "공인중개사법 시행규칙 제20조 제4항 제1호"
+        negotiable = "상한요율 이내에서 협의"
+        notes.append("전용 85㎡ 이하이고 부엌·화장실·욕실 등을 갖춘 오피스텔에만 적용됩니다. 아니면 property_type='other'를 쓰세요.")
+    else:
+        rate = 0.009
+        basis = "공인중개사법 시행규칙 제20조 제4항 제2호"
+        negotiable = "거래금액의 0.9% 이내에서 중개의뢰인과 개업공인중개사가 협의하여 결정"
+
+    fee = int(amount * rate)
+    if cap is not None and fee > cap:
+        fee = cap
+        notes.append(f"한도액 {cap:,}원이 적용됐습니다.")
+    vat = int(fee * vat_rate)
+    notes.append("중개보수는 거래 당사자 각각(매도·매수 / 임대·임차)이 따로 부담합니다.")
+    notes.append("부가가치세는 별도입니다. 일반과세 중개사무소는 10%, 간이과세자는 더 낮은 세율일 수 있어 vat_rate로 조정하세요.")
+
+    return {
+        "transaction_amount": amount,
+        "lease_conversion": conv,
+        "max_rate_pct": round(rate * 100, 3),
+        "limit_amount": cap,
+        "max_fee_per_party": fee,
+        "vat": vat,
+        "max_total_per_party_incl_vat": fee + vat,
+        "negotiable": negotiable,
+        "legal_basis": basis,
+        "notes": notes,
+        "rules_as_of": RULES_AS_OF,
+        "disclaimer": DISCLAIMER,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 2. 상가 환산보증금 & 상가임대차보호법 적용범위 (법 제2조, 시행령 제2조)
+# ---------------------------------------------------------------------------
+COMMERCIAL_REGIONS = {
+    "seoul": ("서울특별시", 900_000_000),
+    "overcrowding_or_busan": (
+        "수도권정비계획법상 과밀억제권역(서울 제외) 및 부산광역시",
+        690_000_000,
+    ),
+    "metro_etc": (
+        "광역시(과밀억제권역·군 지역·부산 제외), 세종특별자치시, 파주·화성·안산·용인·김포·광주(경기)시",
+        540_000_000,
+    ),
+    "other": ("그 밖의 지역", 370_000_000),
+}
+
+
+def commercial_converted_deposit(region: str, deposit: int, monthly_rent: int) -> dict:
+    if region not in COMMERCIAL_REGIONS:
+        raise InputError(f"region must be one of {list(COMMERCIAL_REGIONS)}")
+    deposit = _nonneg("deposit", deposit)
+    monthly_rent = _nonneg("monthly_rent", monthly_rent)
+    converted = deposit + monthly_rent * 100
+    label, threshold = COMMERCIAL_REGIONS[region]
+    within = converted <= threshold
+    always = [
+        "대항력(건물 인도 + 사업자등록 신청) — 법 제3조",
+        "계약갱신요구권(전체 임대차기간 10년 이내) — 법 제10조 제1항~제3항",
+        "권리금 회수기회 보호 — 법 제10조의3~제10조의7",
+        "3기 차임 연체 시 해지 규정 — 법 제10조의8",
+    ]
+    only_within = [
+        "확정일자에 의한 우선변제권 — 법 제5조",
+        "최단 존속기간 1년 — 법 제9조",
+        "차임·보증금 증액 상한 5%, 증액 후 1년 내 재증액 금지 — 법 제11조, 시행령 제4조",
+        "월차임 전환 시 산정률 상한 — 법 제12조",
+        "소액임차인 최우선변제(별도 소액 기준 충족 시) — 법 제14조",
+    ]
+    return {
+        "region": label,
+        "converted_deposit": converted,
+        "threshold": threshold,
+        "within_threshold": within,
+        "margin": threshold - converted,
+        "protections_applying": always + (only_within if within else []),
+        "protections_not_applying": [] if within else only_within,
+        "legal_basis": "상가건물 임대차보호법 제2조 제1항·제3항, 시행령 제2조(2019.4.2 개정 기준금액, 2026.7.1 시행본에서 변동 없음)",
+        "notes": [
+            "환산보증금 = 보증금 + 월차임×100",
+            "기준 초과 임대차도 법 제2조 제3항에 따라 대항력·갱신요구권·권리금 보호 등 일부 규정은 적용됩니다.",
+            "region 구분(과밀억제권역 해당 여부 등)은 호출하는 쪽에서 판단해 넣어야 합니다.",
+        ],
+        "rules_as_of": RULES_AS_OF,
+        "disclaimer": DISCLAIMER,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 3. 차임·보증금 증액 상한
+# ---------------------------------------------------------------------------
+def rent_increase_cap(
+    lease_kind: str,
+    current_deposit: int,
+    current_monthly_rent: int,
+    months_since_last_increase: int | None = None,
+    commercial_within_threshold: bool = True,
+) -> dict:
+    """주택: 주택임대차보호법 제7조, 시행령 제8조 / 상가: 상가임대차법 제11조, 시행령 제4조."""
+    if lease_kind not in ("housing", "commercial"):
+        raise InputError("lease_kind must be 'housing' or 'commercial'")
+    dep = _nonneg("current_deposit", current_deposit)
+    rent = _nonneg("current_monthly_rent", current_monthly_rent)
+    notes: list[str] = []
+    if lease_kind == "commercial" and not commercial_within_threshold:
+        return {
+            "cap_applies": False,
+            "legal_basis": "상가건물 임대차보호법 제2조 제1항, 제10조의2",
+            "notes": [
+                "환산보증금 기준을 넘는 상가 임대차는 5% 상한이 적용되지 않습니다.",
+                "다만 계약갱신 시 조세·공과금, 주변 시세 등을 고려한 차임 증감청구는 가능합니다(법 제10조의2).",
+            ],
+            "rules_as_of": RULES_AS_OF,
+            "disclaimer": DISCLAIMER,
+        }
+    blocked = months_since_last_increase is not None and months_since_last_increase < 12
+    if blocked:
+        notes.append("직전 증액(또는 계약) 후 1년이 지나지 않아 증액을 청구할 수 없습니다.")
+    notes.append("상한은 약정 차임이나 보증금의 20분의 1(5%)입니다. 합의로 이보다 낮게 정할 수 있습니다.")
+    if lease_kind == "housing":
+        notes.append("주택은 특별시·광역시 등이 조례로 5% 범위에서 더 낮은 상한을 정할 수 있습니다.")
+        notes.append("신규 계약에는 적용되지 않고, 존속 중 증액청구와 계약갱신요구권 행사 시 적용됩니다.")
+        basis = "주택임대차보호법 제7조, 제7조 제2항, 시행령 제8조"
+    else:
+        basis = "상가건물 임대차보호법 제11조, 시행령 제4조"
+    return {
+        "cap_applies": True,
+        "increase_allowed_now": not blocked,
+        "max_new_deposit": dep if blocked else dep + dep * 5 // 100,
+        "max_new_monthly_rent": rent if blocked else rent + rent * 5 // 100,
+        "cap_pct": 5,
+        "legal_basis": basis,
+        "notes": notes,
+        "rules_as_of": RULES_AS_OF,
+        "disclaimer": DISCLAIMER,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 4. 보증금 → 월차임 전환 산정률 상한
+# ---------------------------------------------------------------------------
+def conversion_rate_cap(lease_kind: str, base_rate_pct: float | None = None) -> dict:
+    """주택: min(연 10%, 기준금리+2%p) — 법 제7조의2, 시행령 제9조
+    상가: min(연 12%, 기준금리×4.5) — 법 제12조, 시행령 제5조"""
+    if lease_kind not in ("housing", "commercial"):
+        raise InputError("lease_kind must be 'housing' or 'commercial'")
+    user_rate = base_rate_pct is not None
+    br = DEFAULT_BASE_RATE_PCT if base_rate_pct is None else float(base_rate_pct)
+    if not (0 <= br <= 20):
+        raise InputError("base_rate_pct looks wrong (0~20)")
+    if lease_kind == "housing":
+        rate = min(10.0, br + 2.0)
+        formula = f"min(10%, 기준금리 {br}% + 2%p)"
+        basis = "주택임대차보호법 제7조의2, 시행령 제9조"
+    else:
+        rate = min(12.0, br * 4.5)
+        formula = f"min(12%, 기준금리 {br}% × 4.5)"
+        basis = "상가건물 임대차보호법 제12조, 시행령 제5조"
+    notes = []
+    if not user_rate:
+        notes.append(
+            f"기준금리는 서버 기본값 {DEFAULT_BASE_RATE_PCT}%({DEFAULT_BASE_RATE_AS_OF} 기준)를 썼습니다. "
+            "계약일의 한국은행 기준금리를 base_rate_pct로 넣는 것이 정확합니다."
+        )
+    notes.append("계약 존속 중 또는 갱신 시 보증금을 월세로 바꿀 때의 상한입니다. 신규 계약 조건에는 일반적으로 적용되지 않습니다.")
+    return {
+        "cap_rate_pct": round(rate, 4),
+        "formula": formula,
+        "base_rate_pct_used": br,
+        "base_rate_source": "caller" if user_rate else f"server default as of {DEFAULT_BASE_RATE_AS_OF}",
+        "legal_basis": basis,
+        "notes": notes,
+        "rules_as_of": RULES_AS_OF,
+        "disclaimer": DISCLAIMER,
+    }
+
+
+def deposit_to_rent(lease_kind: str, deposit_to_convert: int, base_rate_pct: float | None = None) -> dict:
+    amt = _nonneg("deposit_to_convert", deposit_to_convert)
+    cap = conversion_rate_cap(lease_kind, base_rate_pct)
+    monthly = int(amt * cap["cap_rate_pct"] / 100 / 12)
+    cap.update({
+        "deposit_to_convert": amt,
+        "max_monthly_rent_from_conversion": monthly,
+        "calculation": f"{amt:,}원 × {cap['cap_rate_pct']}% ÷ 12",
+    })
+    return cap
+
+
+# ---------------------------------------------------------------------------
+# 5. 계약갱신 요구·통지 기간
+# ---------------------------------------------------------------------------
+def _parse(d: str, name: str) -> date:
+    try:
+        return date.fromisoformat(d)
+    except Exception as e:  # noqa: BLE001
+        raise InputError(f"{name} must be YYYY-MM-DD") from e
+
+
+def _add_months(d: date, months: int) -> date:
+    m = d.month - 1 + months
+    y = d.year + m // 12
+    m = m % 12 + 1
+    day = min(d.day, calendar.monthrange(y, m)[1])
+    return date(y, m, day)
+
+
+def renewal_window(
+    lease_kind: str,
+    contract_end_date: str,
+    first_contract_start_date: str | None = None,
+    today: str | None = None,
+) -> dict:
+    if lease_kind not in ("housing", "commercial"):
+        raise InputError("lease_kind must be 'housing' or 'commercial'")
+    end = _parse(contract_end_date, "contract_end_date")
+    now = _parse(today, "today") if today else date.today()
+    start = _add_months(end, -6)
+    if lease_kind == "housing":
+        stop = _add_months(end, -2)
+        basis = "주택임대차보호법 제6조 제1항, 제6조의3 제1항"
+        notes = [
+            "임차인의 갱신요구와 임대인의 갱신거절·조건변경 통지 모두 만료 6개월 전부터 2개월 전까지입니다.",
+            "계약갱신요구권은 1회 행사할 수 있고 갱신 기간은 2년으로 봅니다(법 제6조의3 제2항).",
+            "기간 내 아무 통지가 없으면 묵시적 갱신(법 제6조)이 될 수 있습니다.",
+        ]
+    else:
+        stop = _add_months(end, -1)
+        basis = "상가건물 임대차보호법 제10조 제1항·제2항·제4항"
+        notes = [
+            "임차인의 갱신요구는 만료 6개월 전부터 1개월 전까지입니다.",
+            "갱신요구권은 최초 임대차기간을 포함한 전체 기간 10년을 넘지 않는 범위에서 행사할 수 있습니다.",
+            "임대인이 이 기간에 갱신거절·조건변경 통지를 하지 않으면 묵시적 갱신(1년)이 될 수 있습니다(법 제10조 제4항).",
+        ]
+    notes.append("기간 경계일은 해석 여지가 있으니 실무에서는 며칠 여유를 두고 내용증명 등 서면으로 통지하세요.")
+
+    result = {
+        "window_start": start.isoformat(),
+        "window_end": stop.isoformat(),
+        "today": now.isoformat(),
+        "status": "before_window" if now < start else ("open" if now <= stop else "closed"),
+        "legal_basis": basis,
+        "notes": notes,
+        "rules_as_of": RULES_AS_OF,
+        "disclaimer": DISCLAIMER,
+    }
+    if lease_kind == "commercial" and first_contract_start_date:
+        first = _parse(first_contract_start_date, "first_contract_start_date")
+        ten = _add_months(first, 120)
+        result["ten_year_limit_date"] = ten.isoformat()
+        result["renewal_right_remaining"] = end < ten
+        if end >= ten:
+            notes.append("전체 임대차기간이 10년에 도달해 갱신요구권은 더 이상 행사할 수 없습니다. 권리금 회수기회 보호는 별개로 적용될 수 있습니다.")
+    return result
