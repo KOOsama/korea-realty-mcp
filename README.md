@@ -17,6 +17,14 @@ Rules as of **2026-12-02**. Information only, not legal or tax advice.
 
 Every response includes `legal_basis`, `notes`, `rules_as_of`, `disclaimer`. Money is integer KRW.
 
+## Install
+
+```bash
+pip install git+https://github.com/KOOsama/korea-realty-mcp
+```
+
+Or with Docker: `docker build -t korea-realty-mcp . && docker run -i korea-realty-mcp`
+
 ## Run
 
 ```bash
@@ -41,3 +49,7 @@ Claude Desktop / Claude Code config:
 - Bank of Korea base rate default lives in `krealty/calc.py` (`DEFAULT_BASE_RATE_PCT`). Callers should pass the contract-date rate.
 - Thresholds and rates change by decree; check law.go.kr when updating and bump `RULES_AS_OF`.
 - Tests: `pytest`
+
+## License
+
+MIT
