@@ -3,7 +3,7 @@
 An MCP server that lets AI agents compute **South Korean real-estate and lease-law figures**, each with its statutory basis.
 AI 에이전트가 한국 부동산·임대차 법정 계산을 근거 조문과 함께 받아 갈 수 있는 MCP 서버입니다.
 
-Rules as of **2026-12-02**. Information only, not legal or tax advice.
+Rules as of **2026-12-10** (Bank of Korea base rate default 3.25%, from 2026-11-26). Information only, not legal or tax advice.
 
 ## Tools
 
@@ -14,6 +14,7 @@ Rules as of **2026-12-02**. Information only, not legal or tax advice.
 | `korea_rent_increase_cap` | 5% increase cap, once-a-year rule, housing vs. commercial |
 | `korea_deposit_to_rent_conversion` | Legal cap on deposit→rent conversion: housing min(10%, base+2%p), commercial min(12%, base×4.5) |
 | `korea_lease_renewal_window` | Renewal notice window (housing 6→2 months, commercial 6→1 month) and the 10-year commercial limit |
+| `korea_commercial_premium_protection` | 상가 권리금 회수기회 보호기간 (6 months before expiry → termination), 3-year damages-claim deadline, exclusions (법 제10조의4·5) |
 
 Every response includes `legal_basis`, `notes`, `rules_as_of`, `disclaimer`. Money is integer KRW.
 
@@ -43,6 +44,9 @@ Claude Desktop / Claude Code config:
 
 `korea_commercial_lease_threshold(region="other", deposit=50000000, monthly_rent=3000000)`
 → `converted_deposit: 350000000, threshold: 370000000, within_threshold: true`, plus the list of protections that apply.
+
+`korea_commercial_premium_protection(lease_end_date="2027-06-30", today="2027-02-01")`
+→ `protection_start: 2026-12-30, protection_end: 2027-06-30, damages_claim_deadline: 2030-06-30, status: protected_now`.
 
 ## Maintenance
 

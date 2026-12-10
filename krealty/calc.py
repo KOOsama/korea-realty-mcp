@@ -3,7 +3,7 @@
 All money values are integer KRW (원). Every result carries `legal_basis`
 and `notes` so a calling agent can show its work to a human.
 
-Reference date of the rules below: 2026-12-02.
+Reference date of the rules below: 2026-12-10.
 This is an information tool, not legal or tax advice.
 """
 from __future__ import annotations
@@ -11,11 +11,11 @@ from __future__ import annotations
 import calendar
 from datetime import date
 
-RULES_AS_OF = "2026-12-02"
+RULES_AS_OF = "2026-12-10"
 
-# 한국은행 기준금리 (2026-08-27 인상 후 2026-11 기준 유지). 호출 시 덮어쓸 수 있음.
-DEFAULT_BASE_RATE_PCT = 3.00
-DEFAULT_BASE_RATE_AS_OF = "2026-11-15"
+# 한국은행 기준금리 (2026-11-26 금통위 3.00%→3.25% 인상). 호출 시 덮어쓸 수 있음.
+DEFAULT_BASE_RATE_PCT = 3.25
+DEFAULT_BASE_RATE_AS_OF = "2026-11-26"
 
 DISCLAIMER = (
     "정보 제공용 계산이며 법률·세무 자문이 아닙니다. "
@@ -368,3 +368,63 @@ def renewal_window(
         if end >= ten:
             notes.append("전체 임대차기간이 10년에 도달해 갱신요구권은 더 이상 행사할 수 없습니다. 권리금 회수기회 보호는 별개로 적용될 수 있습니다.")
     return result
+
+
+# ---------------------------------------------------------------------------
+# 6. 상가 권리금 회수기회 보호기간 (법 제10조의4, 제10조의5)
+# ---------------------------------------------------------------------------
+def _add_years(d: date, years: int) -> date:
+    return _add_months(d, 12 * years)
+
+
+def premium_recovery_period(
+    lease_end_date: str,
+    actual_termination_date: str | None = None,
+    today: str | None = None,
+) -> dict:
+    """상가 임차인의 권리금 회수기회 보호기간과 손해배상청구 소멸시효 기한."""
+    end = _parse(lease_end_date, "lease_end_date")
+    term = _parse(actual_termination_date, "actual_termination_date") if actual_termination_date else end
+    now = _parse(today, "today") if today else date.today()
+    start = _add_months(end, -6)
+    stop = min(end, term)
+    # 민법 제157조 초일 불산입 → 종료일 다음날부터 3년, 만료일은 3년 뒤 같은 날짜
+    claim_deadline = _add_years(term, 3)
+    notes = [
+        "임대인은 임대차기간이 끝나기 6개월 전부터 임대차 종료 시까지 임차인이 주선한 신규임차인으로부터 "
+        "권리금을 받는 것을 방해해서는 안 됩니다(법 제10조의4 제1항).",
+        "방해행위: 신규임차인에게 권리금 요구·수수, 권리금 지급 방해, 현저히 고액의 차임·보증금 요구, "
+        "그 밖에 정당한 사유 없이 신규임차인과의 계약 체결 거절(같은 항 제1호~제4호).",
+        "임차인에게 법 제10조 제1항 각 호의 갱신거절 사유(3기 차임 연체 등)가 있으면 보호되지 않습니다(같은 항 단서).",
+        "정당한 거절 사유 예: 신규임차인의 보증금·차임 지급 자력 부족, 의무 위반 우려, "
+        "임대차 목적물을 1년 6개월 이상 영리목적으로 사용하지 않은 경우 등(법 제10조의4 제2항).",
+        "손해배상액은 신규임차인이 지급하기로 한 권리금과 임대차 종료 당시 권리금 중 낮은 금액을 넘지 못합니다(같은 조 제3항).",
+        "손해배상청구권은 임대차가 종료한 날부터 3년 안에 행사해야 합니다(같은 조 제4항). "
+        "기한은 초일 불산입(민법 제157조) 기준으로 계산했으니 여유를 두세요.",
+        "전체 임대차기간 10년이 지나 갱신요구권이 없어도 권리금 회수기회는 보호된다는 것이 대법원 판례입니다(대법원 2019. 5. 16. 선고 2017다225312, 225329 판결).",
+        "적용 제외: 유통산업발전법상 대규모점포·준대규모점포의 일부(전통시장 제외), 국유·공유재산인 경우(법 제10조의5).",
+        "환산보증금 기준을 넘는 임대차에도 적용됩니다(법 제2조 제3항).",
+    ]
+    if term < end:
+        notes.append("실제 종료일이 약정 만료일보다 빨라 보호기간 끝을 실제 종료일로 잡았습니다. "
+                     "중도 종료 사유에 따라 보호 여부가 달라질 수 있습니다.")
+    if now < start:
+        status = "before_period"
+    elif now <= stop:
+        status = "protected_now"
+    elif now <= claim_deadline:
+        status = "ended_claim_possible"
+    else:
+        status = "claim_time_barred"
+    return {
+        "protection_start": start.isoformat(),
+        "protection_end": stop.isoformat(),
+        "termination_date": term.isoformat(),
+        "damages_claim_deadline": claim_deadline.isoformat(),
+        "today": now.isoformat(),
+        "status": status,
+        "legal_basis": "상가건물 임대차보호법 제10조의4, 제10조의5, 제2조 제3항",
+        "notes": notes,
+        "rules_as_of": RULES_AS_OF,
+        "disclaimer": DISCLAIMER,
+    }

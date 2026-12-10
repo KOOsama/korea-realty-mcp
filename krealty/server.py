@@ -10,11 +10,12 @@ from . import calc
 mcp = MCPServer(
     name="korea-realty",
     title="Korea Realty Calculators",
-    version="0.1.0",
+    version="0.2.0",
     description=(
         "South Korean real-estate and lease-law calculators with statutory citations: "
         "brokerage fee caps, commercial-lease protection thresholds, rent increase caps, "
-        "deposit-to-rent conversion caps and renewal notice windows."
+        "deposit-to-rent conversion caps, renewal notice windows and the commercial key-money "
+        "(권리금) recovery protection period."
     ),
     instructions=(
         "All money is integer KRW. Each result includes legal_basis, notes, rules_as_of and a "
@@ -117,6 +118,23 @@ def korea_lease_renewal_window(
     """
     return _wrap(calc.renewal_window, lease_kind=lease_kind, contract_end_date=contract_end_date,
                  first_contract_start_date=first_contract_start_date, today=today)
+
+
+@mcp.tool()
+def korea_commercial_premium_protection(
+    lease_end_date: str,
+    actual_termination_date: str | None = None,
+    today: str | None = None,
+) -> dict:
+    """Key-money (권리금) recovery protection period for a Korean commercial lease (상가임대차법 제10조의4).
+
+    The landlord may not obstruct the tenant from collecting 권리금 from a new tenant the tenant
+    introduces, from 6 months before lease expiry until termination. Returns that window, the
+    3-year deadline for a damages claim, current status and exclusions. Dates are YYYY-MM-DD.
+    Pass actual_termination_date if the lease ended on a different day than the contract end.
+    """
+    return _wrap(calc.premium_recovery_period, lease_end_date=lease_end_date,
+                 actual_termination_date=actual_termination_date, today=today)
 
 
 def main() -> None:

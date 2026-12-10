@@ -108,3 +108,38 @@ def test_bad_input():
         calc.brokerage_fee("rent", "housing", price=1)
     with pytest.raises(calc.InputError):
         calc.renewal_window("housing", "2027/01/01")
+
+
+# --- 기준금리 기본값 / 권리금 보호기간 ---------------------------------------
+def test_default_base_rate_2026_11():
+    assert calc.DEFAULT_BASE_RATE_PCT == 3.25
+    assert calc.conversion_rate_cap("housing")["cap_rate_pct"] == 5.25
+    assert calc.conversion_rate_cap("commercial")["cap_rate_pct"] == 12.0
+
+
+def test_premium_period_basic():
+    r = calc.premium_recovery_period("2027-06-30", today="2027-02-01")
+    assert r["protection_start"] == "2026-12-30"
+    assert r["protection_end"] == "2027-06-30"
+    assert r["damages_claim_deadline"] == "2030-06-30"
+    assert r["status"] == "protected_now"
+    assert "제10조의4" in r["legal_basis"]
+
+
+def test_premium_period_status_transitions():
+    assert calc.premium_recovery_period("2027-06-30", today="2026-12-29")["status"] == "before_period"
+    assert calc.premium_recovery_period("2027-06-30", today="2028-01-01")["status"] == "ended_claim_possible"
+    assert calc.premium_recovery_period("2027-06-30", today="2030-07-01")["status"] == "claim_time_barred"
+
+
+def test_premium_period_early_termination_and_month_end():
+    r = calc.premium_recovery_period("2027-08-31", actual_termination_date="2027-05-15", today="2027-05-20")
+    assert r["protection_start"] == "2027-02-28"
+    assert r["protection_end"] == "2027-05-15"
+    assert r["damages_claim_deadline"] == "2030-05-15"
+    assert r["status"] == "ended_claim_possible"
+
+
+def test_premium_bad_date():
+    with pytest.raises(calc.InputError):
+        calc.premium_recovery_period("2027.06.30")
