@@ -10,12 +10,12 @@ from . import calc
 mcp = MCPServer(
     name="korea-realty",
     title="Korea Realty Calculators",
-    version="0.2.0",
+    version="0.3.0",
     description=(
         "South Korean real-estate and lease-law calculators with statutory citations: "
         "brokerage fee caps, commercial-lease protection thresholds, rent increase caps, "
-        "deposit-to-rent conversion caps, renewal notice windows and the commercial key-money "
-        "(권리금) recovery protection period."
+        "deposit-to-rent conversion caps, renewal notice windows, the commercial key-money "
+        "(권리금) recovery protection period and the three-month rent-arrears test (3기 연체)."
     ),
     instructions=(
         "All money is integer KRW. Each result includes legal_basis, notes, rules_as_of and a "
@@ -135,6 +135,28 @@ def korea_commercial_premium_protection(
     """
     return _wrap(calc.premium_recovery_period, lease_end_date=lease_end_date,
                  actual_termination_date=actual_termination_date, today=today)
+
+
+@mcp.tool()
+def korea_commercial_rent_arrears(
+    monthly_rent: int,
+    unpaid_rent_now: int,
+    max_unpaid_rent_during_lease: int | None = None,
+    unpaid_rent_at_notice: int | None = None,
+) -> dict:
+    """Three-month rent-arrears test (3기 연체) for a Korean commercial lease (상가임대차법 제10조의8).
+
+    Checks whether total unpaid rent reaches 3 months' rent (cumulative, not three consecutive
+    missed payments) and what follows: lease termination, refusal of renewal, loss of key-money
+    (권리금) protection. Amounts are KRW, rent only (exclude maintenance fees, VAT, and arrears from
+    the COVID relief period, the 6 months from 2020-09-29).
+    max_unpaid_rent_during_lease: highest unpaid balance at any time in the lease, even if since paid.
+    unpaid_rent_at_notice: unpaid balance when the landlord gave termination notice, if given.
+    termination_status: met_now | met_when_notice_given | met_before_but_below_now | not_met.
+    """
+    return _wrap(calc.rent_arrears_check, monthly_rent=monthly_rent, unpaid_rent_now=unpaid_rent_now,
+                 max_unpaid_rent_during_lease=max_unpaid_rent_during_lease,
+                 unpaid_rent_at_notice=unpaid_rent_at_notice)
 
 
 def main() -> None:

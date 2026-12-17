@@ -3,7 +3,7 @@
 All money values are integer KRW (원). Every result carries `legal_basis`
 and `notes` so a calling agent can show its work to a human.
 
-Reference date of the rules below: 2026-12-10.
+Reference date of the rules below: 2026-12-17.
 This is an information tool, not legal or tax advice.
 """
 from __future__ import annotations
@@ -11,7 +11,7 @@ from __future__ import annotations
 import calendar
 from datetime import date
 
-RULES_AS_OF = "2026-12-10"
+RULES_AS_OF = "2026-12-17"
 
 # 한국은행 기준금리 (2026-11-26 금통위 3.00%→3.25% 인상). 호출 시 덮어쓸 수 있음.
 DEFAULT_BASE_RATE_PCT = 3.25
@@ -424,6 +424,77 @@ def premium_recovery_period(
         "today": now.isoformat(),
         "status": status,
         "legal_basis": "상가건물 임대차보호법 제10조의4, 제10조의5, 제2조 제3항",
+        "notes": notes,
+        "rules_as_of": RULES_AS_OF,
+        "disclaimer": DISCLAIMER,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 7. 상가 차임 3기 연체 판정 (법 제10조의8, 제10조 제1항 제1호, 제10조의4 제1항 단서)
+# ---------------------------------------------------------------------------
+def rent_arrears_check(
+    monthly_rent: int,
+    unpaid_rent_now: int,
+    max_unpaid_rent_during_lease: int | None = None,
+    unpaid_rent_at_notice: int | None = None,
+) -> dict:
+    """상가 차임 연체액이 3기분에 달하는지와 그 효과(해지·갱신거절·권리금 보호 제외)를 판정."""
+    rent = _nonneg("monthly_rent", monthly_rent)
+    if rent == 0:
+        raise InputError("monthly_rent must be > 0")
+    now = _nonneg("unpaid_rent_now", unpaid_rent_now)
+    at_notice = None if unpaid_rent_at_notice is None else _nonneg("unpaid_rent_at_notice", unpaid_rent_at_notice)
+    given_peak = None if max_unpaid_rent_during_lease is None else _nonneg(
+        "max_unpaid_rent_during_lease", max_unpaid_rent_during_lease)
+    peak = max(now, at_notice or 0, given_peak or 0)
+
+    threshold = rent * 3
+    ever = peak >= threshold
+    notes = [
+        "'3기'는 연속 3회 연체가 아니라 미납 차임 합계가 3개월분에 달하는지로 봅니다. 일부만 낸 달의 부족액도 합산합니다.",
+        "환산보증금 기준을 넘는 상가 임대차에도 적용됩니다(법 제2조 제3항).",
+        "2기 연체로 해지할 수 있다는 식으로 임차인에게 더 불리한 약정은 효력이 없습니다(법 제15조).",
+    ]
+    if at_notice is not None and at_notice >= threshold:
+        status = "met_when_notice_given"
+        notes.append(
+            "해지권을 행사할 때 3기 이상 연체였다면, 해지 통지가 도달하기 전에 일부를 갚아 3기분 미만이 되어도 "
+            "특별한 사정이 없는 한 해지권은 소멸하지 않습니다(대법원 2026. 6. 24. 선고 2024다320215 판결)."
+        )
+    elif now >= threshold:
+        status = "met_now"
+        notes.append("임대인은 계약을 해지할 수 있습니다. 자동으로 끝나는 것이 아니라 해지 의사표시가 임차인에게 도달해야 합니다.")
+    elif ever:
+        status = "met_before_but_below_now"
+        notes.append(
+            "과거에 3기분에 달했지만 지금은 미만입니다. 해지권 행사 전에 줄어든 경우 해지할 수 있는지는 다툼의 여지가 있어 "
+            "전문가 확인이 필요합니다."
+        )
+    else:
+        status = "not_met"
+    if ever:
+        notes.append(
+            "임대차기간 중 한 번이라도 3기분에 달한 사실이 있으면, 나중에 갚았더라도 임대인은 갱신요구를 거절할 수 있습니다"
+            "(법 제10조 제1항 제1호, 대법원 2021. 5. 13. 선고 2020다255429 판결)."
+        )
+        notes.append("같은 사유가 있으면 권리금 회수기회 보호도 적용되지 않습니다(법 제10조의4 제1항 단서).")
+    notes += [
+        "2020. 9. 29.부터 6개월간 연체한 차임은 이 판정에서 연체액으로 보지 않습니다(법 제10조의9). 그 금액은 빼고 입력하세요.",
+        "관리비와 부가가치세는 빼고 순수 차임끼리 비교하세요. 이를 포함할지는 계약 내용에 따라 다툼이 있을 수 있습니다.",
+        "기간 중 차임이 바뀌었거나 보증금 공제를 주장하는 경우에는 단순 계산과 결론이 다를 수 있습니다.",
+    ]
+    return {
+        "monthly_rent": rent,
+        "threshold_amount": threshold,
+        "unpaid_rent_now": now,
+        "unpaid_in_months": round(now / rent, 2),
+        "remaining_until_threshold": max(0, threshold - now),
+        "peak_unpaid_rent": peak,
+        "termination_status": status,
+        "renewal_refusal_ground": ever,
+        "premium_protection_lost": ever,
+        "legal_basis": "상가건물 임대차보호법 제10조의8, 제10조 제1항 제1호, 제10조의4 제1항 단서, 제10조의9, 제2조 제3항",
         "notes": notes,
         "rules_as_of": RULES_AS_OF,
         "disclaimer": DISCLAIMER,

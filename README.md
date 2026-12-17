@@ -3,7 +3,7 @@
 An MCP server that lets AI agents compute **South Korean real-estate and lease-law figures**, each with its statutory basis.
 AI 에이전트가 한국 부동산·임대차 법정 계산을 근거 조문과 함께 받아 갈 수 있는 MCP 서버입니다.
 
-Rules as of **2026-12-10** (Bank of Korea base rate default 3.25%, from 2026-11-26). Information only, not legal or tax advice.
+Rules as of **2026-12-17** (Bank of Korea base rate default 3.25%, from 2026-11-26). Information only, not legal or tax advice.
 
 ## Tools
 
@@ -15,6 +15,7 @@ Rules as of **2026-12-10** (Bank of Korea base rate default 3.25%, from 2026-11-
 | `korea_deposit_to_rent_conversion` | Legal cap on deposit→rent conversion: housing min(10%, base+2%p), commercial min(12%, base×4.5) |
 | `korea_lease_renewal_window` | Renewal notice window (housing 6→2 months, commercial 6→1 month) and the 10-year commercial limit |
 | `korea_commercial_premium_protection` | 상가 권리금 회수기회 보호기간 (6 months before expiry → termination), 3-year damages-claim deadline, exclusions (법 제10조의4·5) |
+| `korea_commercial_rent_arrears` | 상가 차임 3기 연체 판정: whether unpaid rent reaches 3 months (cumulative), and the effect on termination, renewal and 권리금 protection (법 제10조의8, 대법원 2024다320215·2020다255429) |
 
 Every response includes `legal_basis`, `notes`, `rules_as_of`, `disclaimer`. Money is integer KRW.
 
@@ -47,6 +48,9 @@ Claude Desktop / Claude Code config:
 
 `korea_commercial_premium_protection(lease_end_date="2027-06-30", today="2027-02-01")`
 → `protection_start: 2026-12-30, protection_end: 2027-06-30, damages_claim_deadline: 2030-06-30, status: protected_now`.
+
+`korea_commercial_rent_arrears(monthly_rent=2000000, unpaid_rent_now=0, max_unpaid_rent_during_lease=6000000)`
+→ `threshold_amount: 6000000, termination_status: met_before_but_below_now, renewal_refusal_ground: true, premium_protection_lost: true`.
 
 ## Maintenance
 

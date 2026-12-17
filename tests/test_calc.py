@@ -143,3 +143,42 @@ def test_premium_period_early_termination_and_month_end():
 def test_premium_bad_date():
     with pytest.raises(calc.InputError):
         calc.premium_recovery_period("2027.06.30")
+
+
+# --- 상가 차임 3기 연체 -------------------------------------------------------
+def test_arrears_boundary():
+    r = calc.rent_arrears_check(2_000_000, 6_000_000)  # 정확히 3기분 = '달하는 때'
+    assert r["threshold_amount"] == 6_000_000
+    assert r["termination_status"] == "met_now"
+    assert r["renewal_refusal_ground"] is True
+    r = calc.rent_arrears_check(2_000_000, 5_999_999)
+    assert r["termination_status"] == "not_met"
+    assert r["remaining_until_threshold"] == 1
+    assert r["renewal_refusal_ground"] is False
+    assert r["premium_protection_lost"] is False
+
+
+def test_arrears_paid_down_before_notice():  # 2020다255429: 과거 사실만으로 갱신거절 가능
+    r = calc.rent_arrears_check(1_000_000, 0, max_unpaid_rent_during_lease=3_000_000)
+    assert r["termination_status"] == "met_before_but_below_now"
+    assert r["renewal_refusal_ground"] is True
+    assert r["premium_protection_lost"] is True
+
+
+def test_arrears_paid_down_after_notice():  # 2024다320215: 행사 당시 3기면 일부 변제해도 유지
+    r = calc.rent_arrears_check(1_000_000, 1_500_000, unpaid_rent_at_notice=3_200_000)
+    assert r["termination_status"] == "met_when_notice_given"
+    assert r["peak_unpaid_rent"] == 3_200_000
+    assert any("2024다320215" in n for n in r["notes"])
+
+
+def test_arrears_notice_below_threshold():
+    r = calc.rent_arrears_check(1_000_000, 1_000_000, unpaid_rent_at_notice=2_900_000)
+    assert r["termination_status"] == "not_met"
+
+
+def test_arrears_bad_input():
+    with pytest.raises(calc.InputError):
+        calc.rent_arrears_check(0, 100)
+    with pytest.raises(calc.InputError):
+        calc.rent_arrears_check(1_000_000, -1)
