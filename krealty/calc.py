@@ -3,7 +3,7 @@
 All money values are integer KRW (원). Every result carries `legal_basis`
 and `notes` so a calling agent can show its work to a human.
 
-Reference date of the rules below: 2026-12-17.
+Reference date of the rules below: 2026-12-24.
 This is an information tool, not legal or tax advice.
 """
 from __future__ import annotations
@@ -11,7 +11,7 @@ from __future__ import annotations
 import calendar
 from datetime import date
 
-RULES_AS_OF = "2026-12-17"
+RULES_AS_OF = "2026-12-24"
 
 # 한국은행 기준금리 (2026-11-26 금통위 3.00%→3.25% 인상). 호출 시 덮어쓸 수 있음.
 DEFAULT_BASE_RATE_PCT = 3.25
@@ -495,6 +495,91 @@ def rent_arrears_check(
         "renewal_refusal_ground": ever,
         "premium_protection_lost": ever,
         "legal_basis": "상가건물 임대차보호법 제10조의8, 제10조 제1항 제1호, 제10조의4 제1항 단서, 제10조의9, 제2조 제3항",
+        "notes": notes,
+        "rules_as_of": RULES_AS_OF,
+        "disclaimer": DISCLAIMER,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 8. 상가 소액임차인 최우선변제 (법 제14조, 시행령 제6조·제7조)
+# ---------------------------------------------------------------------------
+# 지역 구분이 환산보증금 적용범위(시행령 제2조)와 다르다: 부산·세종·파주·화성은 여기선 '그 밖의 지역'.
+SMALL_TENANT_REGIONS = {
+    "seoul": ("서울특별시", 65_000_000, 22_000_000),
+    "overcrowding": ("수도권정비계획법상 과밀억제권역(서울 제외)", 55_000_000, 19_000_000),
+    "metro_etc": (
+        "광역시(과밀억제권역·군 지역 제외), 안산·용인·김포·광주(경기)시",
+        38_000_000,
+        13_000_000,
+    ),
+    "other": ("그 밖의 지역(부산·세종·파주·화성 포함)", 30_000_000, 10_000_000),
+}
+
+
+def commercial_small_tenant_priority(
+    region: str,
+    deposit: int,
+    monthly_rent: int,
+    building_value: int | None = None,
+    other_small_tenants_priority_total: int | None = None,
+) -> dict:
+    """상가 소액임차인 해당 여부와 최우선변제 받을 수 있는 금액."""
+    if region not in SMALL_TENANT_REGIONS:
+        raise InputError(f"region must be one of {list(SMALL_TENANT_REGIONS)}")
+    deposit = _nonneg("deposit", deposit)
+    monthly_rent = _nonneg("monthly_rent", monthly_rent)
+    bv = None if building_value is None else _nonneg("building_value", building_value)
+    others = None if other_small_tenants_priority_total is None else _nonneg(
+        "other_small_tenants_priority_total", other_small_tenants_priority_total)
+    if others is not None and bv is None:
+        raise InputError("other_small_tenants_priority_total requires building_value")
+
+    label, limit, cap = SMALL_TENANT_REGIONS[region]
+    converted = deposit + monthly_rent * 100
+    eligible = converted <= limit
+    notes = [
+        "소액 해당 여부는 환산보증금(보증금 + 월차임×100)으로 판단합니다(법 제14조 제3항, 제2조 제2항).",
+        "지역 구분이 환산보증금 적용범위와 다릅니다. 부산·세종·파주·화성은 여기서는 '그 밖의 지역'입니다.",
+    ]
+    amount = 0
+    half_cap_applied = False
+    prorated = False
+    if eligible:
+        amount = min(deposit, cap)
+        notes.append("최우선변제액은 실제 보증금 중 지역별 일정액까지입니다. 월차임 환산분은 돌려받는 돈이 아닙니다.")
+        if bv is not None:
+            half = bv // 2
+            if amount > half:
+                amount, half_cap_applied = half, True
+            if others is not None and amount + others > half:
+                amount = (amount * half) // (amount + others)
+                prorated = True
+            notes.append(
+                "최우선변제 총액은 상가건물(대지 포함) 가액의 2분의 1을 넘지 못하며, 여러 소액임차인의 합계가 넘으면 "
+                "각자의 일정액 비율로 나눕니다(시행령 제7조 제1항~제3항). 여기서 가액은 배당할 매각대금으로 넣으세요."
+            )
+        else:
+            notes.append("건물가액을 넣지 않아 '건물가액의 2분의 1 한도'와 여러 임차인 안분은 반영하지 않았습니다.")
+    else:
+        notes.append("소액임차인이 아니어도 확정일자를 받았다면 순위에 따른 우선변제는 받을 수 있습니다(법 제5조).")
+    notes += [
+        "경매개시결정 등기 전에 건물 인도와 사업자등록 신청을 마쳐야 하고, 배당요구 종기까지 유지·배당요구해야 합니다"
+        "(법 제14조 제1항, 제3조 제1항).",
+        "임차권등기명령이 된 건물에 그 뒤 임차한 사람은 최우선변제를 받지 못합니다(법 제6조 제6항).",
+        "선순위 담보물권이 지금 기준이 시행되기 전에 설정됐다면 그 담보권자에 대해서는 당시의 낮은 기준이 적용될 수 있습니다. "
+        "등기부의 담보물권 설정일을 확인하세요.",
+    ]
+    return {
+        "region": label,
+        "converted_deposit": converted,
+        "small_tenant_deposit_limit": limit,
+        "is_small_tenant": eligible,
+        "priority_cap": cap,
+        "priority_amount": amount,
+        "half_building_value_cap_applied": half_cap_applied,
+        "prorated_among_tenants": prorated,
+        "legal_basis": "상가건물 임대차보호법 제14조, 제2조 제2항, 시행령 제6조·제7조",
         "notes": notes,
         "rules_as_of": RULES_AS_OF,
         "disclaimer": DISCLAIMER,

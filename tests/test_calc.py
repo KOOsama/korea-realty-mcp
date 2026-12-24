@@ -182,3 +182,40 @@ def test_arrears_bad_input():
         calc.rent_arrears_check(0, 100)
     with pytest.raises(calc.InputError):
         calc.rent_arrears_check(1_000_000, -1)
+
+
+def test_small_tenant_seoul_example():  # 찾기쉬운생활법령 예시: 1,000만 + 30만 → 환산 4,000만
+    r = calc.commercial_small_tenant_priority("seoul", 10_000_000, 300_000)
+    assert r["converted_deposit"] == 40_000_000
+    assert r["is_small_tenant"] is True
+    assert r["priority_amount"] == 10_000_000  # 실제 보증금이 상한(2,200만)보다 작음
+
+
+def test_small_tenant_cap_and_boundary():
+    r = calc.commercial_small_tenant_priority("overcrowding", 55_000_000, 0)
+    assert r["is_small_tenant"] is True and r["priority_amount"] == 19_000_000
+    r = calc.commercial_small_tenant_priority("overcrowding", 55_000_001, 0)
+    assert r["is_small_tenant"] is False and r["priority_amount"] == 0
+
+
+def test_small_tenant_rent_pushes_over_limit():
+    r = calc.commercial_small_tenant_priority("other", 20_000_000, 100_001)
+    assert r["converted_deposit"] == 30_000_100
+    assert r["is_small_tenant"] is False
+
+
+def test_small_tenant_half_value_and_proration():
+    r = calc.commercial_small_tenant_priority("metro_etc", 30_000_000, 0, building_value=20_000_000)
+    assert r["priority_amount"] == 10_000_000 and r["half_building_value_cap_applied"] is True
+    r = calc.commercial_small_tenant_priority("seoul", 30_000_000, 0, building_value=60_000_000,
+                                              other_small_tenants_priority_total=22_000_000)
+    # 합계 4,400만 > 3,000만 → 2,200만 × 3,000/4,400
+    assert r["prorated_among_tenants"] is True
+    assert r["priority_amount"] == 15_000_000
+
+
+def test_small_tenant_bad_input():
+    with pytest.raises(calc.InputError):
+        calc.commercial_small_tenant_priority("busan", 1, 0)
+    with pytest.raises(calc.InputError):
+        calc.commercial_small_tenant_priority("seoul", 1, 0, other_small_tenants_priority_total=5)

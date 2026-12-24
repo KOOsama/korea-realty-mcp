@@ -10,7 +10,7 @@ from . import calc
 mcp = MCPServer(
     name="korea-realty",
     title="Korea Realty Calculators",
-    version="0.3.0",
+    version="0.4.0",
     description=(
         "South Korean real-estate and lease-law calculators with statutory citations: "
         "brokerage fee caps, commercial-lease protection thresholds, rent increase caps, "
@@ -157,6 +157,31 @@ def korea_commercial_rent_arrears(
     return _wrap(calc.rent_arrears_check, monthly_rent=monthly_rent, unpaid_rent_now=unpaid_rent_now,
                  max_unpaid_rent_during_lease=max_unpaid_rent_during_lease,
                  unpaid_rent_at_notice=unpaid_rent_at_notice)
+
+
+@mcp.tool()
+def korea_commercial_small_tenant_priority(
+    region: str,
+    deposit: int,
+    monthly_rent: int,
+    building_value: int | None = None,
+    other_small_tenants_priority_total: int | None = None,
+) -> dict:
+    """Small-tenant top-priority repayment (소액임차인 최우선변제) for a Korean commercial lease (상가임대차법 제14조).
+
+    Decides whether the tenant is a 'small tenant' (converted deposit = deposit + monthly rent x 100,
+    at or under the regional limit) and how much of the deposit is repaid ahead of mortgages in an
+    auction. Amounts are KRW.
+    region: seoul (limit 65M, up to 22M) | overcrowding (Seoul-area overcrowding control zone
+    excl. Seoul; 55M, 19M) | metro_etc (metropolitan cities excl. overcrowding zone and counties,
+    plus Ansan, Yongin, Gimpo, Gwangju-Gyeonggi; 38M, 13M) | other (incl. Busan, Sejong; 30M, 10M).
+    Note the regions differ from korea_commercial_lease_coverage.
+    building_value: optional auction proceeds of the building incl. land, for the half-value cap.
+    other_small_tenants_priority_total: optional sum of other small tenants' priority amounts, for proration.
+    """
+    return _wrap(calc.commercial_small_tenant_priority, region=region, deposit=deposit,
+                 monthly_rent=monthly_rent, building_value=building_value,
+                 other_small_tenants_priority_total=other_small_tenants_priority_total)
 
 
 def main() -> None:
