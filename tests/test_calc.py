@@ -219,3 +219,59 @@ def test_small_tenant_bad_input():
         calc.commercial_small_tenant_priority("busan", 1, 0)
     with pytest.raises(calc.InputError):
         calc.commercial_small_tenant_priority("seoul", 1, 0, other_small_tenants_priority_total=5)
+
+
+def _term(**kw):
+    base = dict(contract_start_date="2027-01-01", agreed_term_months=24, region="seoul",
+                deposit=50_000_000, monthly_rent=2_000_000, today="2027-06-01")
+    base.update(kw)
+    return calc.commercial_lease_term(**base)
+
+
+def test_term_as_agreed_and_window():
+    r = _term()
+    assert r["within_threshold"] is True
+    assert r["legal_end_date"] == "2028-12-31"
+    assert r["renewal_notice_window"] == {"start": "2028-06-30", "end": "2028-11-30"}
+    assert r["status"] == "in_term"
+    assert r["ten_year_limit_date"] == "2037-01-01"
+    assert r["last_end_date_by_renewal_request"] == "2036-12-31"
+    assert r["renewal_right_remaining"] is True
+    assert r["implied_renewal"]["renewed_term_months"] == 12
+
+
+def test_term_short_or_none_becomes_one_year():
+    r = _term(agreed_term_months=6)
+    assert r["legal_term_months"] == 12 and r["legal_end_date"] == "2027-12-31"
+    r = _term(agreed_term_months=6, tenant_claims_shorter_term=True)
+    assert r["legal_term_months"] == 6 and r["legal_end_date"] == "2027-06-30"
+    r = _term(agreed_term_months=None)
+    assert r["term_rule"] == "no_fixed_term_deemed_1_year" and r["legal_term_months"] == 12
+
+
+def test_term_over_threshold_civil_code():
+    r = _term(region="other", deposit=300_000_000, monthly_rent=1_000_000, agreed_term_months=6)
+    assert r["within_threshold"] is False
+    assert r["legal_term_months"] == 6  # 제9조 미적용
+    assert r["implied_renewal"]["applies"] is False
+    assert "민법 제639조" in r["legal_basis"]
+    r = _term(region="other", deposit=300_000_000, monthly_rent=1_000_000, agreed_term_months=0)
+    assert r["legal_term_months"] is None and r["status"] == "no_fixed_term"
+
+
+def test_term_ten_year_reached():
+    r = _term(contract_start_date="2035-01-01", agreed_term_months=24,
+              first_contract_start_date="2027-01-01", today="2036-08-01")
+    assert r["legal_end_date"] == "2036-12-31"
+    assert r["renewal_right_remaining"] is False
+    assert r["status"] == "renewal_notice_window_open"
+    assert r["implied_renewal"]["ten_year_limit_applies"] is False
+
+
+def test_term_bad_input():
+    with pytest.raises(calc.InputError):
+        _term(first_contract_start_date="2028-01-01")
+    with pytest.raises(calc.InputError):
+        _term(agreed_term_months=-1)
+    with pytest.raises(calc.InputError):
+        _term(region="busan")

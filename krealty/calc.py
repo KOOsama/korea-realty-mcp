@@ -3,7 +3,7 @@
 All money values are integer KRW (원). Every result carries `legal_basis`
 and `notes` so a calling agent can show its work to a human.
 
-Reference date of the rules below: 2026-12-24.
+Reference date of the rules below: 2026-12-31.
 This is an information tool, not legal or tax advice.
 """
 from __future__ import annotations
@@ -11,7 +11,7 @@ from __future__ import annotations
 import calendar
 from datetime import date
 
-RULES_AS_OF = "2026-12-24"
+RULES_AS_OF = "2026-12-31"
 
 # 한국은행 기준금리 (2026-11-26 금통위 3.00%→3.25% 인상). 호출 시 덮어쓸 수 있음.
 DEFAULT_BASE_RATE_PCT = 3.25
@@ -584,3 +584,124 @@ def commercial_small_tenant_priority(
         "rules_as_of": RULES_AS_OF,
         "disclaimer": DISCLAIMER,
     }
+
+
+# ---------------------------------------------------------------------------
+# 9. 상가 임대차 기간 (법 제9조, 제10조 제1항~제5항, 제2조 제3항, 민법 제635조·제639조)
+# ---------------------------------------------------------------------------
+def commercial_lease_term(
+    contract_start_date: str,
+    agreed_term_months: int | None,
+    region: str,
+    deposit: int,
+    monthly_rent: int,
+    first_contract_start_date: str | None = None,
+    tenant_claims_shorter_term: bool = False,
+    today: str | None = None,
+) -> dict:
+    """상가 임대차의 법정 존속기간, 갱신 통지 기간, 10년 갱신요구권 한도, 묵시적 갱신 효과."""
+    start = _parse(contract_start_date, "contract_start_date")
+    first = _parse(first_contract_start_date, "first_contract_start_date") if first_contract_start_date else start
+    if first > start:
+        raise InputError("first_contract_start_date must be on or before contract_start_date")
+    now = _parse(today, "today") if today else date.today()
+    agreed = None if not agreed_term_months else int(agreed_term_months)
+    if agreed is not None and agreed < 0:
+        raise InputError("agreed_term_months must be >= 0 (0 or null = no fixed term)")
+    cov = commercial_converted_deposit(region, deposit, monthly_rent)
+    within = cov["within_threshold"]
+
+    notes: list[str] = []
+    basis = ["상가건물 임대차보호법 제2조 제3항", "제10조 제1항~제3항"]
+    if within:
+        basis += ["제9조", "제10조 제4항·제5항"]
+        if agreed is None:
+            term_months, term_rule = 12, "no_fixed_term_deemed_1_year"
+            notes.append("기간을 정하지 않은 임대차는 기간을 1년으로 봅니다(법 제9조 제1항).")
+        elif agreed < 12 and not tenant_claims_shorter_term:
+            term_months, term_rule = 12, "short_term_extended_to_1_year"
+            notes.append("1년 미만으로 정한 임대차는 기간을 1년으로 봅니다(법 제9조 제1항 본문). "
+                         "다만 임차인은 약정한 짧은 기간이 유효하다고 주장할 수 있습니다(같은 항 단서) — "
+                         "tenant_claims_shorter_term=true로 다시 계산해 보세요.")
+        else:
+            term_months, term_rule = agreed, ("tenant_chose_shorter_term" if agreed < 12 else "as_agreed")
+            if agreed < 12:
+                notes.append("임차인이 1년 미만 약정기간의 유효를 주장한 경우로 계산했습니다(법 제9조 제1항 단서). "
+                             "임대인은 이를 주장할 수 없습니다.")
+        implied = {
+            "applies": True,
+            "renewed_term_months": 12,
+            "tenant_termination": "언제든지 해지 통고 가능, 임대인이 통고를 받은 날부터 3개월 뒤 효력(법 제10조 제5항)",
+            "ten_year_limit_applies": False,
+        }
+        notes.append("임대인이 만료 6개월 전부터 1개월 전까지 갱신거절·조건변경 통지를 하지 않으면 같은 조건으로 "
+                     "1년 갱신된 것으로 봅니다(법 제10조 제4항).")
+        notes.append("묵시적 갱신에는 10년 한도(법 제10조 제2항)가 적용되지 않습니다"
+                     "(대법원 2010. 6. 10. 선고 2009다64307 판결).")
+    else:
+        basis += ["민법 제635조", "민법 제639조"]
+        if agreed is None:
+            term_months, term_rule = None, "no_fixed_term_civil_code"
+            notes.append("환산보증금 기준 초과라 법 제9조(최단 1년)가 적용되지 않습니다. 기간 정함이 없는 임대차로서 "
+                         "당사자는 언제든 해지 통고할 수 있고, 임대인 통고는 6개월, 임차인 통고는 1개월 뒤 효력이 생깁니다(민법 제635조).")
+        else:
+            term_months, term_rule = agreed, "as_agreed_civil_code"
+            notes.append("환산보증금 기준 초과라 법 제9조(최단 1년)가 적용되지 않고 약정기간대로 봅니다.")
+        implied = {
+            "applies": False,
+            "civil_code_renewal": "만료 후 임차인이 계속 사용하고 임대인이 상당한 기간 내 이의하지 않으면 같은 조건의 "
+                                  "기간 정함 없는 임대차로 갱신(민법 제639조). 해지 통고: 임대인 6개월, 임차인 1개월(민법 제635조).",
+            "ten_year_limit_applies": False,
+        }
+        notes.append("기준 초과라도 갱신요구권(10년 한도)과 권리금 회수기회 보호는 적용됩니다(법 제2조 제3항).")
+
+    ten_limit = _add_months(first, 120)
+    last_day_by_request = date.fromordinal(ten_limit.toordinal() - 1)
+    result = {
+        "converted_deposit": cov["converted_deposit"],
+        "within_threshold": within,
+        "agreed_term_months": agreed,
+        "legal_term_months": term_months,
+        "term_rule": term_rule,
+        "contract_start": start.isoformat(),
+        "first_contract_start": first.isoformat(),
+        "ten_year_limit_date": ten_limit.isoformat(),
+        "last_end_date_by_renewal_request": last_day_by_request.isoformat(),
+        "implied_renewal": implied,
+        "today": now.isoformat(),
+    }
+    if term_months is not None:
+        end = date.fromordinal(_add_months(start, term_months).toordinal() - 1)
+        w_start, w_end = _add_months(end, -6), _add_months(end, -1)
+        renewal_left = end < last_day_by_request
+        if now < start:
+            status = "before_start"
+        elif now > end:
+            status = "after_end"
+        elif w_start <= now <= w_end:
+            status = "renewal_notice_window_open"
+        else:
+            status = "in_term"
+        result.update({
+            "legal_end_date": end.isoformat(),
+            "renewal_notice_window": {"start": w_start.isoformat(), "end": w_end.isoformat()},
+            "renewal_right_remaining": renewal_left,
+            "status": status,
+        })
+        notes.append("만료일은 시작일 포함 계산(예: 2027-01-01 시작 1년 → 2027-12-31 만료)입니다. 계약서 기재일이 다르면 계약서를 따르세요.")
+        if renewal_left:
+            notes.append(f"임차인은 위 통지 기간에 갱신을 요구할 수 있고, 요구권으로는 {last_day_by_request.isoformat()}까지 "
+                         "이어갈 수 있습니다. 갱신된 임대차는 전 임대차와 같은 조건이며 차임·보증금은 5% 상한 안에서 조정 가능합니다(법 제10조 제3항, 제11조).")
+        else:
+            notes.append("전체 임대차기간 10년에 도달해 갱신요구권은 더 이상 없습니다. 권리금 회수기회 보호는 별개로 적용될 수 있습니다.")
+    else:
+        result["status"] = "no_fixed_term" if now >= start else "before_start"
+    notes.append("임대차가 끝난 경우에도 임차인이 보증금을 돌려받을 때까지는 임대차 관계가 존속하는 것으로 봅니다(법 제9조 제2항)."
+                 if within else "갱신요구권 행사 기간과 10년 한도는 korea_lease_renewal_window와 같은 기준입니다.")
+    result.update({
+        "legal_basis": ", ".join(basis),
+        "notes": notes,
+        "rules_as_of": RULES_AS_OF,
+        "disclaimer": DISCLAIMER,
+    })
+    return result

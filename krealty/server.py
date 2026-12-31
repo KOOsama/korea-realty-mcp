@@ -10,12 +10,12 @@ from . import calc
 mcp = MCPServer(
     name="korea-realty",
     title="Korea Realty Calculators",
-    version="0.4.0",
+    version="0.5.0",
     description=(
         "South Korean real-estate and lease-law calculators with statutory citations: "
         "brokerage fee caps, commercial-lease protection thresholds, rent increase caps, "
         "deposit-to-rent conversion caps, renewal notice windows, the commercial key-money "
-        "(권리금) recovery protection period and the three-month rent-arrears test (3기 연체)."
+        "(권리금) recovery protection period and the three-month rent-arrears test (3기 연체), commercial small-tenant priority repayment and the statutory commercial lease term (최단 1년·묵시적 갱신·10년)."
     ),
     instructions=(
         "All money is integer KRW. Each result includes legal_basis, notes, rules_as_of and a "
@@ -175,13 +175,41 @@ def korea_commercial_small_tenant_priority(
     region: seoul (limit 65M, up to 22M) | overcrowding (Seoul-area overcrowding control zone
     excl. Seoul; 55M, 19M) | metro_etc (metropolitan cities excl. overcrowding zone and counties,
     plus Ansan, Yongin, Gimpo, Gwangju-Gyeonggi; 38M, 13M) | other (incl. Busan, Sejong; 30M, 10M).
-    Note the regions differ from korea_commercial_lease_coverage.
+    Note the regions differ from korea_commercial_lease_threshold.
     building_value: optional auction proceeds of the building incl. land, for the half-value cap.
     other_small_tenants_priority_total: optional sum of other small tenants' priority amounts, for proration.
     """
     return _wrap(calc.commercial_small_tenant_priority, region=region, deposit=deposit,
                  monthly_rent=monthly_rent, building_value=building_value,
                  other_small_tenants_priority_total=other_small_tenants_priority_total)
+
+
+@mcp.tool()
+def korea_commercial_lease_term(
+    contract_start_date: str,
+    agreed_term_months: int | None,
+    region: str,
+    deposit: int,
+    monthly_rent: int,
+    first_contract_start_date: str | None = None,
+    tenant_claims_shorter_term: bool = False,
+    today: str | None = None,
+) -> dict:
+    """Statutory term of a Korean commercial (상가) lease (상가임대차법 제9조, 제10조).
+
+    Returns the legal term and end date (minimum 1 year if within the 환산보증금 threshold; a tenant
+    may still choose a shorter agreed term), the landlord's 6-to-1-month notice window, the 10-year
+    renewal-request limit, and what happens on implied renewal (1 year, tenant may end it with
+    3 months' notice; no 10-year cap). Above the threshold the Civil Code applies instead
+    (민법 제635조·제639조). Dates YYYY-MM-DD; money KRW.
+    agreed_term_months: 0 or null = no fixed term.
+    region: seoul | overcrowding_or_busan | metro_etc | other (same as korea_commercial_lease_threshold).
+    first_contract_start_date: start of the very first contract, if this one is a renewal.
+    """
+    return _wrap(calc.commercial_lease_term, contract_start_date=contract_start_date,
+                 agreed_term_months=agreed_term_months, region=region, deposit=deposit,
+                 monthly_rent=monthly_rent, first_contract_start_date=first_contract_start_date,
+                 tenant_claims_shorter_term=tenant_claims_shorter_term, today=today)
 
 
 def main() -> None:
